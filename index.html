@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Thai Producciones - Dual Console Pro</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #121212; color: #00FF00; font-family: 'Courier New', Courier, monospace; }
+        .player-card { background: #222; border: 2px solid #00FF00; border-radius: 10px; padding: 15px; }
+        .progress { cursor: pointer; border: 1px solid #00FF00; height: 12px; background: #000; }
+        .playlist { height: 150px; overflow-y: auto; background: #000; border: 1px solid #333; }
+        .list-group-item { background: #000 !important; color: #00FF00 !important; border: 1px solid #333; font-size: 0.8rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+        .list-group-item.active { background: #00FF00 !important; color: #000 !important; }
+        .btn-move { padding: 0 5px; font-size: 0.7rem; }
+        .btn-custom { background: #333; color: #00FF00; border: 1px solid #00FF00; }
+    </style>
+</head>
+<body class="container-fluid py-4">
+    <h2 class="text-center mb-4">THAI PRODUCCIONES - DUAL CONSOLE</h2>
+
+    <div class="row justify-content-center mb-4">
+        <div class="col-md-6 master-controls text-center border p-3 rounded">
+            <h5>Ajuste de Enganche (segundos antes del final)</h5>
+            <div class="d-flex align-items-center gap-3">
+                <input type="range" class="form-range" id="globalTrigger" min="0" max="60" value="10" oninput="document.getElementById('trigVal').textContent = this.value">
+                <span id="trigVal" class="fw-bold fs-4">10</span>
+            </div>
+            <div class="form-check form-switch d-inline-block mt-2">
+                <input class="form-check-input" type="checkbox" id="autoPlayMode">
+                <label class="form-check-label" for="autoPlayMode">Activar Enganche Automático</label>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4" id="consoleContainer"></div>
+
+    <script>
+        const decks = { A: { audio: new Audio(), list: [], index: 0, isTriggered: false }, 
+                        B: { audio: new Audio(), list: [], index: 0, isTriggered: false } };
+
+        function formatTime(s) {
+            if (isNaN(s)) return "00:00";
+            const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+            return `${m.toString().padStart(2,'0')}:${sec.toString().padStart(2,'0')}`;
+        }
+
+        function createUI(id) {
+            return `
+                <div class="col-md-6">
+                    <div class="player-card">
+                        <h4>CONSOLA ${id}</h4>
+                        <div class="progress mb-1" id="progCont${id}" onclick="seek('${id}', event)">
+                            <div class="progress-bar bg-success" id="bar${id}" style="width:0%"></div>
+                        </div>
+                        <div class="d-flex justify-content-between small mb-2"><span id="curr${id}">00:00</span><span id="dur${id}">00:00</span></div>
+                        <input type="file" id="file${id}" class="form-control form-control-sm mb-2" multiple accept="audio/*">
+                        <div class="d-flex gap-1 mb-2">
+                            <button class="btn btn-custom" onclick="prev('${id}')">⏮</button>
+                            <button class="btn btn-custom" onclick="play('${id}')">▶️</button>
+                            <button class="btn btn-custom" onclick="pause('${id}')">⏸</button>
+                            <button class="btn btn-custom" onclick="stop('${id}')">⏹</button>
+                            <button class="btn btn-custom" onclick="next('${id}')">⏭</button>
+                        </div>
+                        <label class="small">Volumen:</label>
+                        <input type="range" class="form-range mb-2" min="0" max="1" step="0.1" value="1" oninput="decks['${id}'].audio.volume = this.value">
+                        <button class="btn btn-outline-danger btn-sm w-100 mb-2" onclick="clearList('${id}')">Limpiar Lista</button>
+                        <ul class="list-group playlist" id="list${id}"></ul>
+                    </div>
+                </div>`;
+        }
+        document.getElementById('consoleContainer').innerHTML = createUI('A') + createUI('B');
+
+        window.moveItem = (id, idx, direction) => {
+            let newIdx = idx + direction;
+            if (newIdx >= 0 && newIdx < decks[id].list.length) {
+                let temp = decks[id].list[idx];
+                decks[id].list[idx] = decks[id].list[newIdx];
+                decks[id].list[newIdx] = temp;
+                renderList(id);
+            }
+        };
+
+        function renderList(id) {
+            const list = document.getElementById('list' + id);
+            list.innerHTML = '';
+            decks[id].list.forEach((f, i) => {
+                let li = document.createElement('li');
+                li.className = 'list-group-item' + (i === decks[id].index ? ' active' : '');
+                li.innerHTML = `
+                    <span onclick="load('${id}', ${i})">${f.name}</span>
+                    <div>
+                        <button class="btn btn-sm btn-outline-success btn-move" onclick="moveItem('${id}', ${i}, -1)">▲</button>
+                        <button class="btn btn-sm btn-outline-success btn-move" onclick="moveItem('${id}', ${i}, 1)">▼</button>
+                    </div>`;
+                list.appendChild(li);
+            });
+        }
+
+        ['A', 'B'].forEach(id => {
+            document.getElementById('file' + id).onchange = (e) => {
+                decks[id].list = Array.from(e.target.files);
+                renderList(id);
+                load(id, 0);
+            };
+
+            decks[id].audio.onended = () => {
+                if (!document.getElementById('autoPlayMode').checked) {
+                    if (decks[id].index < decks[id].list.length - 1) {
+                        load(id, decks[id].index + 1);
+                        play(id);
+                    }
+                }
+            };
+
+            decks[id].audio.ontimeupdate = () => {
+                const aud = decks[id].audio;
+                if(aud.duration) {
+                    document.getElementById('bar' + id).style.width = (aud.currentTime / aud.duration) * 100 + '%';
+                    document.getElementById('curr' + id).textContent = formatTime(aud.currentTime);
+                    document.getElementById('dur' + id).textContent = formatTime(aud.duration);
+                    
+                    let trigger = parseFloat(document.getElementById('globalTrigger').value);
+                    if (document.getElementById('autoPlayMode').checked && (aud.duration - aud.currentTime <= trigger) && !decks[id].isTriggered) {
+                        decks[id].isTriggered = true;
+                        let target = (id === 'A') ? 'B' : 'A';
+                        
+                        if (decks[id].index < decks[id].list.length - 1) decks[id].index++;
+                        
+                        let nextIdx = decks[target].index;
+                        if (nextIdx < decks[target].list.length) {
+                            load(target, nextIdx);
+                            play(target);
+                        }
+                    }
+                }
+            };
+            decks[id].audio.onplay = () => decks[id].isTriggered = false;
+        });
+
+        window.load = (id, idx) => {
+            decks[id].index = idx;
+            decks[id].audio.src = URL.createObjectURL(decks[id].list[idx]);
+            renderList(id);
+        };
+        
+        window.play = (id) => { decks[id].audio.play(); };
+        window.pause = (id) => { decks[id].audio.pause(); };
+        window.stop = (id) => { decks[id].audio.pause(); decks[id].audio.currentTime = 0; };
+        window.next = (id) => { if(decks[id].index < decks[id].list.length - 1) load(id, decks[id].index + 1); };
+        window.prev = (id) => { if(decks[id].index > 0) load(id, decks[id].index - 1); };
+        window.clearList = (id) => { decks[id].list = []; renderList(id); decks[id].audio.pause(); decks[id].audio.currentTime = 0; };
+        window.seek = (id, e) => {
+            const bar = document.getElementById('progCont' + id);
+            const rect = bar.getBoundingClientRect();
+            decks[id].audio.currentTime = ((e.clientX - rect.left) / rect.width) * decks[id].audio.duration;
+        };
+    </script>
+</body>
+</html>
